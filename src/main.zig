@@ -121,10 +121,11 @@ pub fn main(init: std.process.Init) !void {
     var bag = Bag.init(gpa);
     defer bag.deinit();
 
-    var dir_it = dir.iterate();
-    while (try dir_it.next(io)) |e| {
+    var walker = try dir.walk(gpa);
+    defer walker.deinit();
+    while (try walker.next(io)) |e| {
         if (e.kind != .file) continue;
-        try addFileToBag(io, dir, gpa, e.name, &bag);
+        try addFileToBag(io, dir, gpa, e.path, &bag);
     }
 
     // temp debug stuff
