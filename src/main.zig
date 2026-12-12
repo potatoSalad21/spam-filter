@@ -36,7 +36,7 @@ const Bag = struct {
 };
 
 const Tokenizer = struct {
-    allocate: std.mem.Allocator,
+    allocator: std.mem.Allocator,
     reader: *std.Io.Reader,
     token: std.ArrayList(u8) = .empty,
     finished: bool = false,
@@ -67,7 +67,7 @@ const Tokenizer = struct {
 
         while (true) {
             const byte = self.reader.takeByte() catch |err| switch (err) {
-                error.endOfStream => {
+                error.EndOfStream => {
                     self.finished = true;
                     if (self.token.items.len == 0) return null;
                     return self.token.items;
@@ -91,6 +91,7 @@ const Tokenizer = struct {
 pub fn addFileToBag(
     io: std.Io,
     dir: Io.Dir,
+    allocator: std.mem.Allocator,
     file_path: []const u8,
     bag: *Bag,
 ) !void {
@@ -98,10 +99,12 @@ pub fn addFileToBag(
     defer file.close(io);
 
     var read_buf: [1024]u8 = undefined;
-    var fread = file.reader(io, &read_buf);
-    const reader = &fread.interface;
+    var reader = file.reader(io, &read_buf);
 
-    while (try reader.takeDelimiter(' ')) |token| {
+    var tokenizer = Tokenizer.init(allocator, &reader.interface);
+    defer tokenizer.deinit();
+
+    while (try tokenizer.next()) |token| {
         try bag.add(token);
     }
 }
@@ -119,7 +122,7 @@ pub fn main(init: std.process.Init) !void {
     var dir_it = dir.iterate();
     while (try dir_it.next(io)) |e| {
         if (e.kind != .file) continue;
-        try addFileToBag(io, dir, e.name, &bag);
+        try addFileToBag(io, dir, gpa, e.name, &bag);
     }
 
     // temp debug stuff
