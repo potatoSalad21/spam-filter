@@ -3,7 +3,52 @@ const Io = std.Io;
 
 const spam = @import("spam");
 
-pub fn addFileToBag(io: std.Io, gpa: std.mem.Allocator, dir: Io.Dir, file_path: []const u8, bag: *std.StringHashMap(usize)) !void {
+const Bag = struct {
+    allocator: std.mem.Allocator,
+    words: std.StringHashMap(usize),
+
+    pub fn init(allocator: std.mem.Allocator) Bag {
+        return .{
+            .allocator = allocator,
+            .words = .init(allocator),
+        };
+    }
+
+    pub fn deinit(self: *Bag) void {
+        var it = self.words.keyIterator();
+        while (it.next()) |key| {
+            self.allocator.free(key.*);
+        }
+        self.words.deinit();
+    }
+
+    pub fn add(self: *Bag, word: []const u8) !void {
+        if (word.len == 0) return;
+
+        const entry = try self.words.getOrPut(word);
+        if (entry.found_existing) {
+            entry.value_ptr.* += 1;
+        } else {
+            entry.key_ptr.* = try self.allocator.dupe(u8, word);
+            entry.value_ptr.* = 1;
+        }
+    }
+};
+
+// TODO: use this shit to tokenize properly
+pub fn isWhitespace(c: u8) bool {
+    return switch (c) {
+        ' ', '\t', '\n', '\r' => true,
+        else => false,
+    };
+}
+
+pub fn addFileToBag(
+    io: std.Io,
+    dir: Io.Dir,
+    file_path: []const u8,
+    bag: *Bag,
+) !void {
     const file = try dir.openFile(io, file_path, .{});
     defer file.close(io);
 
@@ -12,14 +57,7 @@ pub fn addFileToBag(io: std.Io, gpa: std.mem.Allocator, dir: Io.Dir, file_path: 
     const reader = &fread.interface;
 
     while (try reader.takeDelimiter(' ')) |token| {
-        if (token.len == 0) continue;
-        const entry = try bag.*.getOrPut(token);
-        if (entry.found_existing) {
-            entry.value_ptr.* += 1;
-        } else {
-            entry.key_ptr.* = try gpa.dupe(u8, token);
-            entry.value_ptr.* = 1;
-        }
+        try bag.add(token);
     }
 }
 
@@ -27,25 +65,20 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
 
-    const dir = try Io.Dir.cwd().openDir(io, "enron1/", .{ .iterate = true });
+    const dir = try Io.Dir.cwd().openDir(io, "./enron1/", .{ .iterate = true });
     defer dir.close(io);
 
-    var bag: std.StringHashMap(usize) = .init(gpa);
-    defer {
-        var it = bag.keyIterator();
-        while (it.next()) |key| {
-            gpa.free(key.*);
-        }
-        bag.deinit();
-    }
+    var bag = Bag.init(gpa);
+    defer bag.deinit();
 
     var dir_it = dir.iterate();
     while (try dir_it.next(io)) |e| {
         if (e.kind != .file) continue;
-        try addFileToBag(io, gpa, dir, e.name, &bag);
+        try addFileToBag(io, dir, e.name, &bag);
     }
 
-    var map_it = bag.iterator();
+    // temp debug stuff
+    var map_it = bag.words.iterator();
     while (map_it.next()) |e| {
         std.debug.print("{s} -> {d}\n", .{ e.key_ptr.*, e.value_ptr.* });
     }
