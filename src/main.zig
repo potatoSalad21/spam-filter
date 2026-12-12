@@ -25,13 +25,15 @@ const Bag = struct {
     pub fn add(self: *Bag, word: []const u8) !void {
         if (word.len == 0) return;
 
-        const entry = try self.words.getOrPut(word);
-        if (entry.found_existing) {
-            entry.value_ptr.* += 1;
-        } else {
-            entry.key_ptr.* = try self.allocator.dupe(u8, word);
-            entry.value_ptr.* = 1;
+        if (self.words.getPtr(word)) |cnt| {
+            cnt.* += 1;
+            return;
         }
+
+        const owned = try self.allocator.dupe(u8, word);
+        errdefer self.allocator.free(owned);
+
+        try self.words.put(owned, 1);
     }
 };
 
@@ -64,6 +66,7 @@ const Tokenizer = struct {
 
     pub fn next(self: *Tokenizer) !?[]const u8 {
         if (self.finished) return null;
+        self.token.clearRetainingCapacity();
 
         while (true) {
             const byte = self.reader.takeByte() catch |err| switch (err) {
@@ -78,7 +81,6 @@ const Tokenizer = struct {
             if (isWhitespace(byte)) {
                 if (self.token.items.len == 0) continue;
                 const result = self.token.items;
-                self.token.clearRetainingCapacity();
 
                 return result;
             }
@@ -98,7 +100,7 @@ pub fn addFileToBag(
     const file = try dir.openFile(io, file_path, .{});
     defer file.close(io);
 
-    var read_buf: [1024]u8 = undefined;
+    var read_buf: [4096]u8 = undefined;
     var reader = file.reader(io, &read_buf);
 
     var tokenizer = Tokenizer.init(allocator, &reader.interface);
