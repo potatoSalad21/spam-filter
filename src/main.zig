@@ -35,13 +35,58 @@ const Bag = struct {
     }
 };
 
-// TODO: use this shit to tokenize properly
-pub fn isWhitespace(c: u8) bool {
-    return switch (c) {
-        ' ', '\t', '\n', '\r' => true,
-        else => false,
-    };
-}
+const Tokenizer = struct {
+    allocate: std.mem.Allocator,
+    reader: *std.Io.Reader,
+    token: std.ArrayList(u8) = .empty,
+    finished: bool = false,
+
+    pub fn init(
+        allocator: std.mem.Allocator,
+        reader: *std.Io.Reader,
+    ) Tokenizer {
+        return .{
+            .allocator = allocator,
+            .reader = reader,
+        };
+    }
+
+    pub fn deinit(self: *Tokenizer) void {
+        self.token.deinit(self.allocator);
+    }
+
+    pub fn isWhitespace(c: u8) bool {
+        return switch (c) {
+            ' ', '\t', '\n', '\r' => true,
+            else => false,
+        };
+    }
+
+    pub fn next(self: *Tokenizer) !?[]const u8 {
+        if (self.finished) return null;
+
+        while (true) {
+            const byte = self.reader.takeByte() catch |err| switch (err) {
+                error.endOfStream => {
+                    self.finished = true;
+                    if (self.token.items.len == 0) return null;
+                    return self.token.items;
+                },
+                else => return err,
+            };
+
+            if (isWhitespace(byte)) {
+                if (self.token.items.len == 0) continue;
+                const result = self.token.items;
+                self.token.clearRetainingCapacity();
+
+                return result;
+            }
+
+            try self.token.append(self.allocator, byte);
+        }
+    }
+};
 
 pub fn addFileToBag(
     io: std.Io,
