@@ -23,6 +23,15 @@ const Bag = struct {
         self.words.deinit();
     }
 
+    pub fn totalCount(self: *Bag) usize {
+        var cnt: usize = 0;
+        var it = self.words.valueIterator();
+        while (it.next()) |val| {
+            cnt += val.*;
+        }
+        return cnt;
+    }
+
     pub fn add(self: *Bag, word: []const u8) !void {
         if (word.len == 0) return;
 
@@ -148,10 +157,11 @@ pub fn main(init: std.process.Init) !void {
     var hamBag = Bag.init(gpa);
     defer hamBag.deinit();
 
-    addDirToBag(io, gpa, "./enron1/spam", &spamBag);
-    addDirToBag(io, gpa, "./enron1/ham", &hamBag);
+    try addDirToBag(io, gpa, "./enron1/spam", &spamBag);
+    try addDirToBag(io, gpa, "./enron1/ham", &hamBag);
 
-    const file = try Io.Dir.cwd().openFile(io, "./enron2/ham/0003.1999-12-10.kaminski.ham.txt", .{});
+    const file = try Io.Dir.cwd().openFile(io, "./enron2/ham/0004.1999-12-10.kaminski.ham.txt", .{});
+    // const file = try Io.Dir.cwd().openFile(io, "./enron2/spam/0008.2001-06-12.SA_and_HP.spam.txt", .{});
     defer file.close(io);
 
     var buf: [1024]u8 = undefined;
@@ -160,16 +170,32 @@ pub fn main(init: std.process.Init) !void {
     var tokenizer = Tokenizer.init(gpa, &r.interface);
     defer tokenizer.deinit();
 
-    // TODO: get spam/ham bag of words separately
+    var dp: f64 = 0.0; // log probability
+    var ham_dp: f64 = 0.0;
+    var spam_dp: f64 = 0.0;
 
-    var dp: f64 = 1.0; // log probability
-    var ham_dp: f64 = 1.0;
-    var spam_dp: f64 = 1.0;
+    const ham_total = hamBag.totalCount();
+    const spam_total = spamBag.totalCount();
+    const total_cnt = ham_total + spam_total;
+
+    const ham_p = @log(@as(f64, @floatFromInt(ham_total)) / @as(f64, @floatFromInt(total_cnt)));
+    const spam_p = @log(@as(f64, @floatFromInt(spam_total)) / @as(f64, @floatFromInt(total_cnt)));
+
+    // TODO: fix this shit im sleepy
     while (try tokenizer.next()) |token| {
-        const spamCnt = spamBag.get(token) orelse 0;
-        const hamCnt = hamBag.get(token) orelse 0;
+        const spam_cnt = spamBag.get(token) orelse 0;
+        const ham_cnt = hamBag.get(token) orelse 0;
 
-        if (spamCnt + hamCnt == 0) continue;
+        if (spam_cnt != 0)
+            spam_dp += @log(@as(f64, @floatFromInt(spam_cnt)) / @as(f64, @floatFromInt(spam_total)));
+        if (ham_cnt != 0)
+            ham_dp += @log(@as(f64, @floatFromInt(ham_cnt)) / @as(f64, @floatFromInt(ham_total)));
+
+        if (spam_cnt + ham_cnt != 0)
+            dp += @log(@as(f64, @floatFromInt(spam_cnt + ham_cnt)) /
+                @as(f64, @floatFromInt(total_cnt)));
     }
-    std.debug.print("{d}\n", .{dp});
+
+    std.debug.print("prob of spam -> {d}\n", .{spam_dp + spam_p - dp});
+    std.debug.print("prob of ham -> {d}\n", .{ham_dp + ham_p - dp});
 }
