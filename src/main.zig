@@ -100,6 +100,7 @@ const Tokenizer = struct {
     }
 };
 
+// TODO: move bag functions into struct maybe
 pub fn addFileToBag(
     io: std.Io,
     dir: Io.Dir,
@@ -121,39 +122,54 @@ pub fn addFileToBag(
     }
 }
 
-pub fn main(init: std.process.Init) !void {
-    const io = init.io;
-    const gpa = init.gpa;
-
-    const dir = try Io.Dir.cwd().openDir(io, "./enron1/", .{ .iterate = true });
+pub fn addDirToBag(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    path: []const u8,
+    bag: *Bag,
+) !void {
+    const dir = try Io.Dir.cwd().openDir(io, path, .{ .iterate = true });
     defer dir.close(io);
-
-    var bag = Bag.init(gpa);
-    defer bag.deinit();
 
     var walker = try dir.walk(gpa);
     defer walker.deinit();
     while (try walker.next(io)) |e| {
         if (e.kind != .file) continue;
-        try addFileToBag(io, dir, gpa, e.path, &bag);
+        try addFileToBag(io, dir, gpa, e.path, bag);
     }
+}
 
-    const email = "Hello! I'm reaching out to you about your car's extended warranty";
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    const gpa = init.gpa;
 
-    var r: Io.Reader = .fixed(email);
-    var tokenizer = Tokenizer.init(gpa, &r);
+    var spamBag = Bag.init(gpa);
+    defer spamBag.deinit();
+    var hamBag = Bag.init(gpa);
+    defer hamBag.deinit();
+
+    addDirToBag(io, gpa, "./enron1/spam", &spamBag);
+    addDirToBag(io, gpa, "./enron1/ham", &hamBag);
+
+    const file = try Io.Dir.cwd().openFile(io, "./enron2/ham/0003.1999-12-10.kaminski.ham.txt", .{});
+    defer file.close(io);
+
+    var buf: [1024]u8 = undefined;
+    var r: Io.File.Reader = file.reader(io, &buf);
+
+    var tokenizer = Tokenizer.init(gpa, &r.interface);
     defer tokenizer.deinit();
 
-    var dp: f64 = 1.0;
+    // TODO: get spam/ham bag of words separately
+
+    var dp: f64 = 1.0; // log probability
+    var ham_dp: f64 = 1.0;
+    var spam_dp: f64 = 1.0;
     while (try tokenizer.next()) |token| {
-        const cnt = bag.get(token) orelse 0;
-        if (cnt == 0) continue;
-        const p = @as(f64, @floatFromInt(cnt)) / @as(f64, @floatFromInt(bag.total_words));
-        dp *= p;
-        std.debug.print("{s} -> {d}\n", .{
-            token,
-            p,
-        });
+        const spamCnt = spamBag.get(token) orelse 0;
+        const hamCnt = hamBag.get(token) orelse 0;
+
+        if (spamCnt + hamCnt == 0) continue;
     }
     std.debug.print("{d}\n", .{dp});
 }
