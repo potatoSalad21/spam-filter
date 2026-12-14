@@ -6,6 +6,7 @@ const spam = @import("spam");
 const Bag = struct {
     allocator: std.mem.Allocator,
     words: std.StringHashMap(usize),
+    total_words: usize = 0,
 
     pub fn init(allocator: std.mem.Allocator) Bag {
         return .{
@@ -34,6 +35,15 @@ const Bag = struct {
         errdefer self.allocator.free(owned);
 
         try self.words.put(owned, 1);
+
+        self.total_words += 1;
+    }
+
+    pub fn get(self: *Bag, key: []const u8) ?usize {
+        if (self.words.getPtr(key)) |cnt| {
+            return cnt.*;
+        }
+        return null;
     }
 };
 
@@ -85,7 +95,7 @@ const Tokenizer = struct {
                 return result;
             }
 
-            try self.token.append(self.allocator, byte);
+            try self.token.append(self.allocator, std.ascii.toLower(byte));
         }
     }
 };
@@ -128,9 +138,22 @@ pub fn main(init: std.process.Init) !void {
         try addFileToBag(io, dir, gpa, e.path, &bag);
     }
 
-    // temp debug stuff
-    var map_it = bag.words.iterator();
-    while (map_it.next()) |e| {
-        std.debug.print("{s} -> {d}\n", .{ e.key_ptr.*, e.value_ptr.* });
+    const email = "Hello! I'm reaching out to you about your car's extended warranty";
+
+    var r: Io.Reader = .fixed(email);
+    var tokenizer = Tokenizer.init(gpa, &r);
+    defer tokenizer.deinit();
+
+    var dp: f64 = 1.0;
+    while (try tokenizer.next()) |token| {
+        const cnt = bag.get(token) orelse 0;
+        if (cnt == 0) continue;
+        const p = @as(f64, @floatFromInt(cnt)) / @as(f64, @floatFromInt(bag.total_words));
+        dp *= p;
+        std.debug.print("{s} -> {d}\n", .{
+            token,
+            p,
+        });
     }
+    std.debug.print("{d}\n", .{dp});
 }
