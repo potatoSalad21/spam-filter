@@ -204,7 +204,7 @@ pub fn main(init: std.process.Init) !void {
     var ham_bag = Bag.init(gpa);
     defer ham_bag.deinit();
 
-    var i: i32 = 2;
+    var i: i32 = 1;
     while (i <= 5) {
         var buf: [64]u8 = undefined;
         var path = try std.fmt.bufPrint(&buf, "./enron{d}/spam", .{i});
@@ -217,7 +217,8 @@ pub fn main(init: std.process.Init) !void {
         i += 1;
     }
 
-    const file = try Io.Dir.cwd().openFile(io, "./enron6/ham/0048.2000-06-14.lokay.ham.txt", .{});
+    // test file
+    const file = try Io.Dir.cwd().openFile(io, "./enron6/spam/0021.2004-08-02.BG.spam.txt", .{});
     defer file.close(io);
 
     var buf: [1024]u8 = undefined;
@@ -247,7 +248,7 @@ pub fn main(init: std.process.Init) !void {
 
     std.debug.print("log score spam -> {d}\n", .{spam_score});
     std.debug.print("log score ham -> {d}\n", .{ham_score});
-    std.debug.print("P(spam | email) -> {d}\n", .{spam_p});
+    std.debug.print("P(spam | email) -> {d:.5}\n", .{spam_p});
 
     std.debug.print("Result: {s}\n", .{if (spam_score > ham_score) "ts spam" else "ham"});
 }
