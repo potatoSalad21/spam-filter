@@ -79,14 +79,50 @@ const Tokenizer = struct {
         self.token.deinit(self.allocator);
     }
 
-    pub fn isWhitespace(c: u8) bool {
-        return switch (c) {
-            ' ', '\t', '\n', '\r' => true,
-            else => false,
-        };
+    const min_len = 2;
+
+    const stop_words = [_][]const u8{
+        "the",     "and",   "for",   "are",     "but",    "not",    "you",
+        "all",     "any",   "can",   "had",     "her",    "was",    "one",
+        "our",     "out",   "has",   "have",    "him",    "his",    "how",
+        "its",     "who",   "did",   "get",     "she",    "too",    "use",
+        "that",    "with",  "this",  "from",    "they",   "will",   "would",
+        "there",   "their", "what",  "about",   "which",  "when",   "were",
+        "been",    "than",  "then",  "them",    "these",  "those",  "into",
+        "your",    "some",  "could", "other",   "also",   "just",   "more",
+        "only",    "over",  "such",  "very",    "here",   "where",  "while",
+        "being",   "does",  "each",  "because", "before", "after",  "should",
+        "is",      "it",    "in",    "to",      "of",     "on",     "at",
+        "an",      "as",    "be",    "by",      "or",     "if",     "so",
+        "we",      "he",    "me",    "my",      "no",     "do",     "up",
+        "am",      "us",    "re",    "ll",      "ve",     "don",    "didn",
+        "doesn",   "isn",   "wasn",  "aren",    "won",    "couldn", "wouldn",
+        "shouldn", "hasn",  "haven",
+    };
+
+    fn isTokenChar(c: u8) bool {
+        return std.ascii.isAlphanumeric(c);
+    }
+
+    fn isStopWord(tok: []const u8) bool {
+        for (stop_words) |w| {
+            if (std.mem.eql(u8, tok, w))
+                return true;
+        }
+        return false;
     }
 
     pub fn next(self: *Tokenizer) !?[]const u8 {
+        while (try self.nextRaw()) |tok| {
+            if (tok.len < min_len) continue;
+            if (isStopWord(tok)) continue;
+
+            return tok;
+        }
+        return null;
+    }
+
+    fn nextRaw(self: *Tokenizer) !?[]const u8 {
         if (self.finished) return null;
         self.token.clearRetainingCapacity();
 
@@ -100,11 +136,9 @@ const Tokenizer = struct {
                 else => return err,
             };
 
-            if (isWhitespace(byte)) {
+            if (!isTokenChar(byte)) {
                 if (self.token.items.len == 0) continue;
-                const result = self.token.items;
-
-                return result;
+                return self.token.items;
             }
 
             try self.token.append(self.allocator, std.ascii.toLower(byte));
@@ -183,7 +217,7 @@ pub fn main(init: std.process.Init) !void {
         i += 1;
     }
 
-    const file = try Io.Dir.cwd().openFile(io, "./enron6/spam/0024.2004-08-02.BG.spam.txt", .{});
+    const file = try Io.Dir.cwd().openFile(io, "./enron6/ham/0048.2000-06-14.lokay.ham.txt", .{});
     defer file.close(io);
 
     var buf: [1024]u8 = undefined;
