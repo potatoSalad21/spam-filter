@@ -7,6 +7,7 @@ const Bag = struct {
     allocator: std.mem.Allocator,
     words: std.StringHashMap(usize),
     total_words: usize = 0,
+    doc_cnt: usize = 0,
 
     pub fn init(allocator: std.mem.Allocator) Bag {
         return .{
@@ -21,15 +22,6 @@ const Bag = struct {
             self.allocator.free(key.*);
         }
         self.words.deinit();
-    }
-
-    pub fn totalCount(self: *Bag) usize {
-        var cnt: usize = 0;
-        var it = self.words.valueIterator();
-        while (it.next()) |val| {
-            cnt += val.*;
-        }
-        return cnt;
     }
 
     pub fn add(self: *Bag, word: []const u8) !void {
@@ -54,8 +46,19 @@ const Bag = struct {
         }
         return null;
     }
+
+    pub fn unionVocabSize(a: *Bag, b: *Bag) usize {
+        var n = b.words.count();
+        var it = a.words.keyIterator();
+        while (it.next()) |key| {
+            if (!b.words.contains(key.*))
+                n += 1;
+        }
+        return n;
+    }
 };
 
+// TODO: improve tokenization so neutral words and punctuation doesn't contribute
 const Tokenizer = struct {
     allocator: std.mem.Allocator,
     reader: *std.Io.Reader,
@@ -129,6 +132,8 @@ pub fn addFileToBag(
     while (try tokenizer.next()) |token| {
         try bag.add(token);
     }
+
+    bag.doc_cnt += 1;
 }
 
 pub fn addDirToBag(
@@ -148,20 +153,37 @@ pub fn addDirToBag(
     }
 }
 
+// log P(w | class)
+pub fn logLikelihood(bag: *Bag, token: []const u8, vocab: usize) f64 {
+    const cnt: f64 = @floatFromInt(bag.get(token) orelse 0);
+    const denom: f64 = @floatFromInt(bag.total_words + vocab);
+
+    return @log((cnt + 1.0) / denom);
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const gpa = init.gpa;
 
-    var spamBag = Bag.init(gpa);
-    defer spamBag.deinit();
-    var hamBag = Bag.init(gpa);
-    defer hamBag.deinit();
+    var spam_bag = Bag.init(gpa);
+    defer spam_bag.deinit();
+    var ham_bag = Bag.init(gpa);
+    defer ham_bag.deinit();
 
-    try addDirToBag(io, gpa, "./enron1/spam", &spamBag);
-    try addDirToBag(io, gpa, "./enron1/ham", &hamBag);
+    var i: i32 = 2;
+    while (i <= 5) {
+        var buf: [64]u8 = undefined;
+        var path = try std.fmt.bufPrint(&buf, "./enron{d}/spam", .{i});
+        try addDirToBag(io, gpa, path, &spam_bag);
 
-    const file = try Io.Dir.cwd().openFile(io, "./enron2/ham/0004.1999-12-10.kaminski.ham.txt", .{});
-    // const file = try Io.Dir.cwd().openFile(io, "./enron2/spam/0008.2001-06-12.SA_and_HP.spam.txt", .{});
+        buf = undefined;
+        path = try std.fmt.bufPrint(&buf, "./enron{d}/ham", .{i});
+        try addDirToBag(io, gpa, path, &ham_bag);
+
+        i += 1;
+    }
+
+    const file = try Io.Dir.cwd().openFile(io, "./enron6/spam/0024.2004-08-02.BG.spam.txt", .{});
     defer file.close(io);
 
     var buf: [1024]u8 = undefined;
@@ -170,32 +192,28 @@ pub fn main(init: std.process.Init) !void {
     var tokenizer = Tokenizer.init(gpa, &r.interface);
     defer tokenizer.deinit();
 
-    var dp: f64 = 0.0; // log probability
-    var ham_dp: f64 = 0.0;
-    var spam_dp: f64 = 0.0;
+    const vocab = spam_bag.unionVocabSize(&ham_bag);
 
-    const ham_total = hamBag.totalCount();
-    const spam_total = spamBag.totalCount();
-    const total_cnt = ham_total + spam_total;
+    const spam_docs: f64 = @floatFromInt(spam_bag.doc_cnt);
+    const ham_docs: f64 = @floatFromInt(ham_bag.doc_cnt);
+    const total_docs = spam_docs + ham_docs;
 
-    const ham_p = @log(@as(f64, @floatFromInt(ham_total)) / @as(f64, @floatFromInt(total_cnt)));
-    const spam_p = @log(@as(f64, @floatFromInt(spam_total)) / @as(f64, @floatFromInt(total_cnt)));
+    var spam_score: f64 = @log(spam_docs / total_docs);
+    var ham_score: f64 = @log(ham_docs / total_docs);
 
-    // TODO: fix this shit im sleepy
-    while (try tokenizer.next()) |token| {
-        const spam_cnt = spamBag.get(token) orelse 0;
-        const ham_cnt = hamBag.get(token) orelse 0;
+    while (try tokenizer.next()) |tok| {
+        if (spam_bag.get(tok) == null or ham_bag.get(tok) == null)
+            continue;
 
-        if (spam_cnt != 0)
-            spam_dp += @log(@as(f64, @floatFromInt(spam_cnt)) / @as(f64, @floatFromInt(spam_total)));
-        if (ham_cnt != 0)
-            ham_dp += @log(@as(f64, @floatFromInt(ham_cnt)) / @as(f64, @floatFromInt(ham_total)));
-
-        if (spam_cnt + ham_cnt != 0)
-            dp += @log(@as(f64, @floatFromInt(spam_cnt + ham_cnt)) /
-                @as(f64, @floatFromInt(total_cnt)));
+        spam_score += logLikelihood(&spam_bag, tok, vocab);
+        ham_score += logLikelihood(&ham_bag, tok, vocab);
     }
 
-    std.debug.print("prob of spam -> {d}\n", .{spam_dp + spam_p - dp});
-    std.debug.print("prob of ham -> {d}\n", .{ham_dp + ham_p - dp});
+    const spam_p = 1.0 / (1.0 + @exp(ham_score - spam_score));
+
+    std.debug.print("log score spam -> {d}\n", .{spam_score});
+    std.debug.print("log score ham -> {d}\n", .{ham_score});
+    std.debug.print("P(spam | email) -> {d}\n", .{spam_p});
+
+    std.debug.print("Result: {s}\n", .{if (spam_score > ham_score) "ts spam" else "ham"});
 }
