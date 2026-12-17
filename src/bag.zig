@@ -3,7 +3,7 @@ const Io = std.Io;
 
 const Tokenizer = @import("tokenizer.zig").Tokenizer;
 
-const Bag = struct {
+pub const Bag = struct {
     allocator: std.mem.Allocator,
     words: std.StringHashMap(usize),
     total_words: usize = 0,
